@@ -155,5 +155,47 @@ Rows DuckDB couldn't parse at load are logged to the `load_rejects` table with l
 
 **Caveat:** The loss measure nets interest collected before default against principal lost, and the margin credits the full contractual rate. Both choices flatter the riskiest sub-grades, so real margins there are likely thinner than shown (see `METRICS.md`).
 
+### Module 4: Bad-Loan Classification Model
+**Question:** Can we leverage a classification model to predict bad loans as compared to the provided bad_flag in the data set?
 
-*Last updated: 11/19/2026*
+**Method:** create two competing models, a logistic regression model and a gradient boosting model, using only features that are attainable when the loans are initiated
+
+**Findings:** the logistic regression model and gradient boosting model fall slightly below the bad flagged loans as defined in the incoming data set, however given that the provided value from lending club likely leveraged additional data and extensive reviews of each individual there is a compelling case that this model be used. It flags potential bad loans in much less time, and if provided additional proprietary data the performance may improve further.
+
+
+**Features (known at approval):** `fico_mid`, `dti`, `annual_inc_lg`, `emp_length_n`, `revol_util`, `loan_amnt`, `inq_last_6mths`, `home_ownership`, `purpose`
+
+**Excluded on purpose:**
+| Field(s) | Reason |
+| `loan_status`, `total_pymnt`, `recoveries`, `last_pymnt_d` | Outcome data, which would leak the answer into the model |
+| `grade`, `sub_grade`, `int_rate` | Lending Club's own risk assessment; including them would mostly copy Lending Club's model. Grade is used as the benchmark instead |
+| `addr_state` | Geography can act as a proxy for protected characteristics under fair-lending rules |
+
+**Feature cleaning:**
+- `annual_inc_lg`: natural log of annual income; zero income treated as missing (assumed unreported).
+- `emp_length_n`: "< 1 year" = 0, "10+ years" = 10, "n/a" = missing, otherwise the stated number of years.
+- `home_ownership`: rare values (ANY, NONE) grouped into OTHER.
+
+**Validation:**
+- **Out-of-time split:** trained on 2012–2014 vintages, tested on 2015, so the test mirrors using a model on future applicants.
+- **Leakage-safe preprocessing:** a scikit-learn Pipeline learns median fills (with missing-value flags), scaling, and one-hot categories from training data only, then applies them to the test set.
+- **Class balance:** not rebalanced, so predicted probabilities reflect the true bad rate.
+
+**Models:**
+- **Benchmark:** grade mapped to 0 (A) through 6 (G) which resulted in a ROC AUC value of 0.6675
+- **Comparison:** logistic regression model, which resulted in ROC AUC value of 0.6549. While this number is lower than the benchmark value, only 9 provided features were used, there was not extensive research done on each individual borrower. Given more proprietary data to use as an input as well as less time spent researching manually, using this model makes a compelling case given it only has slightly lower predictive power than the lending club's own provided mapping.
+- **Additional Comparison:** `HistGradientBoostingClassifier`  - with a ROC AUC value of 0.6582 this model performed slightly better than the logistic regression model, but were very similar. This further emphasizes that these models can perform an admirable job identifying bad loans with information known at the point of inception with the loan intiation.
+
+**Evaluation metrics (2015 test set):**
+| Metric | Definition |
+| AUC | Probability that a random bad loan scores higher than a random good loan (0.5 = coin flip) |
+| Gini | 2 × AUC − 1 |
+| KS | Largest gap between the share of bads caught and the share of goods flagged, at any cutoff |
+| Decile table | Loans split into 10 equal groups by score; shows predicted vs actual bad rate for each |
+
+**Full final results:**
+Grade benchmark: AUC 0.6675     | Gini 0.3351 | KS 0.2616
+Logistic regression: AUC 0.6549 | Gini 0.3098 | KS 0.2234
+Gradient boosting: AUC 0.6582   | Gini 0.3163 | KS 0.2288
+
+*Last updated: 11/30/2026*
